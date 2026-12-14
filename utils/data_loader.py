@@ -57,6 +57,7 @@ COLUMN_ALIASES: dict[str, set[str]] = {
 }
 
 DEFAULT_DATASET_PATH = Path("data/dataset_bawang_putih.xlsx")
+ORIGINAL_BACKUP_PATH = Path("data/dataset_penelitian_asli.xlsx")
 REFERENCE_EXCEL_PATHS = [
     Path("data/Hasil_Perhitungan_RF_Bawang_Putih_Revisi.xlsx"),
     Path("Hasil_Perhitungan_RF_Bawang_Putih_Revisi.xlsx"),
@@ -246,6 +247,106 @@ def load_default_dataset() -> pd.DataFrame:
     raw_df = pd.read_excel(DEFAULT_DATASET_PATH, engine="openpyxl")
     df_clean, _ = validate_and_standardize_df(raw_df)
     return df_clean
+
+
+def save_dataset_to_excel(df: pd.DataFrame, path: Path = DEFAULT_DATASET_PATH) -> bool:
+    """Menyimpan DataFrame dataset ke file Excel lokal agar perubahan CRUD persisten."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Dataset")
+        return True
+    except OSError:
+        return False
+
+
+def reset_to_original_research_dataset() -> pd.DataFrame:
+    """Mengembalikan dataset dari salinan asli penelitian yang belum dimodifikasi."""
+    source_path = ORIGINAL_BACKUP_PATH if ORIGINAL_BACKUP_PATH.exists() else DEFAULT_DATASET_PATH
+    raw_df = pd.read_excel(source_path, engine="openpyxl")
+    df_clean, _ = validate_and_standardize_df(raw_df)
+    save_dataset_to_excel(df_clean, DEFAULT_DATASET_PATH)
+    return df_clean
+
+
+def _ensure_unique_year_month(df: pd.DataFrame, new_date: pd.Timestamp, exclude_date: pd.Timestamp | None = None) -> None:
+    """Memastikan tidak ada dua baris data untuk bulan dan tahun kalender yang sama."""
+    check_df = df if exclude_date is None else df[df["Tanggal"] != exclude_date]
+    new_ym = new_date.to_period("M")
+    existing_ym = check_df["Tanggal"].dt.to_period("M")
+    if (existing_ym == new_ym).any():
+        raise ValueError(
+            f"Data untuk periode {new_date.strftime('%Y-%m')} sudah ada. "
+            "Gunakan menu Edit Data jika ingin memperbarui periode tersebut."
+        )
+
+
+def create_data_row(
+    df: pd.DataFrame,
+    tanggal: Any,
+    harga: float,
+    curah_hujan: float,
+    hari_hujan: int,
+    inflasi: float,
+) -> pd.DataFrame:
+    """Menambahkan satu baris data baru (Create), memvalidasi, dan mengurutkan berdasarkan tanggal."""
+    parsed_date = pd.to_datetime(tanggal)
+    _ensure_unique_year_month(df, parsed_date)
+    new_row = pd.DataFrame(
+        [
+            {
+                "Tanggal": parsed_date,
+                "Harga Bawang Putih": float(harga),
+                "Curah Hujan": float(curah_hujan),
+                "Jumlah Hari Hujan": float(hari_hujan),
+                "Inflasi": float(inflasi),
+            }
+        ]
+    )
+    combined = pd.concat([df, new_row], ignore_index=True)
+    validated, _ = validate_and_standardize_df(combined)
+    return validated
+
+
+def update_data_row(
+    df: pd.DataFrame,
+    target_date: pd.Timestamp,
+    tanggal_baru: Any,
+    harga: float,
+    curah_hujan: float,
+    hari_hujan: int,
+    inflasi: float,
+) -> pd.DataFrame:
+    """Memperbarui satu baris data berdasarkan tanggal asal (Update) dan memvalidasi ulang."""
+    parsed_new_date = pd.to_datetime(tanggal_baru)
+    mask = df["Tanggal"] == pd.to_datetime(target_date)
+    if not mask.any():
+        raise ValueError("Data yang dipilih untuk diubah tidak ditemukan.")
+
+    _ensure_unique_year_month(df, parsed_new_date, exclude_date=pd.to_datetime(target_date))
+    updated = df.copy()
+    updated.loc[mask, "Tanggal"] = parsed_new_date
+    updated.loc[mask, "Harga Bawang Putih"] = float(harga)
+    updated.loc[mask, "Curah Hujan"] = float(curah_hujan)
+    updated.loc[mask, "Jumlah Hari Hujan"] = float(hari_hujan)
+    updated.loc[mask, "Inflasi"] = float(inflasi)
+    validated, _ = validate_and_standardize_df(updated)
+    return validated
+
+
+def delete_data_rows(df: pd.DataFrame, target_dates: list[pd.Timestamp]) -> pd.DataFrame:
+    """Menghapus satu atau beberapa baris data (Delete) dengan batas minimum 12 baris."""
+    if not target_dates:
+        raise ValueError("Pilih minimal satu baris data yang ingin dihapus.")
+
+    dates_to_drop = {pd.to_datetime(d) for d in target_dates}
+    remaining = df[~df["Tanggal"].isin(dates_to_drop)].copy().reset_index(drop=True)
+    if len(remaining) < 12:
+        raise ValueError(
+            f"Penghapusan dibatalkan. Sisa data ({len(remaining)} baris) kurang dari batas minimum 12 baris."
+        )
+    validated, _ = validate_and_standardize_df(remaining)
+    return validated
 
 
 def create_template_excel_bytes(df: pd.DataFrame) -> bytes:

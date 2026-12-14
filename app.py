@@ -6,11 +6,16 @@ import pandas as pd
 import streamlit as st
 
 from utils.data_loader import (
+    create_data_row,
     create_template_excel_bytes,
+    delete_data_rows,
     get_excel_sheet_names,
     load_default_dataset,
     load_reference_excel_validation,
     load_uploaded_dataset,
+    reset_to_original_research_dataset,
+    save_dataset_to_excel,
+    update_data_row,
 )
 from utils.modeling import (
     MODEL_PARAMS,
@@ -45,39 +50,64 @@ st.set_page_config(
 CUSTOM_CSS = """
 <style>
     .block-container {
-        padding-top: 1.8rem;
+        padding-top: 1.6rem;
         padding-bottom: 2.5rem;
     }
     .hero-card {
-        background: linear-gradient(135deg, #1B4332 0%, #2D6A4F 100%);
+        background: linear-gradient(135deg, #143628 0%, #2D6A4F 60%, #40916C 100%);
         color: #FFFFFF;
-        padding: 1.5rem 1.8rem;
-        border-radius: 12px;
-        margin-bottom: 1.2rem;
+        padding: 1.6rem 1.9rem;
+        border-radius: 14px;
+        margin-bottom: 1.3rem;
+        box-shadow: 0 6px 18px rgba(27, 67, 50, 0.14);
+    }
+    .hero-badge {
+        display: inline-block;
+        background: rgba(255, 255, 255, 0.16);
+        color: #ECFDF5;
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 0.22rem 0.65rem;
+        border-radius: 999px;
+        margin-bottom: 0.65rem;
+        letter-spacing: 0.02em;
     }
     .hero-card h1 {
         color: #FFFFFF;
-        font-size: 1.7rem;
-        margin-bottom: 0.4rem;
+        font-size: 1.65rem;
+        line-height: 1.3;
+        margin: 0 0 0.45rem 0;
     }
     .hero-card p {
         color: #E2F1E8;
         margin: 0;
-        font-size: 0.98rem;
-        line-height: 1.5;
+        font-size: 0.96rem;
+        line-height: 1.55;
     }
     .info-box {
         background-color: #F1F8F4;
         border-left: 4px solid #2D6A4F;
-        padding: 0.9rem 1.1rem;
-        border-radius: 6px;
+        padding: 0.95rem 1.15rem;
+        border-radius: 8px;
         margin: 0.8rem 0 1rem 0;
     }
-    div[data-testid="stMetric"] {
-        background-color: #F8FAFC;
+    .sidebar-card {
+        background-color: #FFFFFF;
         border: 1px solid #E2E8F0;
-        padding: 0.8rem 1rem;
         border-radius: 10px;
+        padding: 0.8rem 0.9rem;
+        margin-top: 0.4rem;
+    }
+    div[data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        padding: 0.85rem 1rem;
+        border-radius: 10px;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .stButton > button, .stDownloadButton > button {
+        border-radius: 8px;
+        font-weight: 500;
     }
 </style>
 """
@@ -86,6 +116,7 @@ st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 MENU_ITEMS = [
     "Dashboard",
     "Upload Dataset",
+    "Kelola Data (CRUD)",
     "Preprocessing",
     "Pembagian Data",
     "Pemodelan Random Forest",
@@ -137,22 +168,29 @@ def _run_pipeline_cached(
 def _render_sidebar(raw_sorted: pd.DataFrame, df_prep: pd.DataFrame) -> str:
     """Merender navigasi sidebar dan ringkasan dataset aktif."""
     with st.sidebar:
-        st.markdown("## 🧄 Menu Navigasi")
+        st.markdown("## 🧄 Prediksi Bawang Putih")
+        st.caption("Random Forest Regression")
         selected_menu = st.radio(
             "Pilih halaman:",
             MENU_ITEMS,
             label_visibility="collapsed",
         )
         st.divider()
-        st.markdown("### Informasi Dataset Aktif")
-        st.caption(f"**Sumber:** {st.session_state['dataset_source']}")
         start_period = format_bulan_tahun(raw_sorted["Tanggal"].iloc[0])
         end_period = format_bulan_tahun(raw_sorted["Tanggal"].iloc[-1])
-        st.caption(f"**Periode:** {start_period} – {end_period}")
-        st.caption(f"**Jumlah data mentah:** {len(raw_sorted)} bulan")
-        st.caption(f"**Data siap model (setelah lag):** {len(df_prep)} bulan")
-        st.divider()
-        st.caption("Model: Random Forest Regression (100 pohon, max_depth=5, random_state=42)")
+        st.markdown(
+            f"""
+            <div class="sidebar-card">
+                <strong>Dataset Aktif</strong><br>
+                <small><b>Sumber:</b> {st.session_state['dataset_source']}</small><br>
+                <small><b>Periode:</b> {start_period} – {end_period}</small><br>
+                <small><b>Data mentah:</b> {len(raw_sorted)} bulan</small><br>
+                <small><b>Siap model:</b> {len(df_prep)} bulan</small>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.caption("Parameter: 100 pohon • max_depth=5 • random_state=42")
     return selected_menu
 
 
@@ -166,12 +204,13 @@ def _render_dashboard(
     st.markdown(
         """
         <div class="hero-card">
+            <span class="hero-badge">Penelitian Peramalan • Random Forest Regression</span>
             <h1>Sistem Prediksi Harga Bawang Putih Menggunakan Algoritma Random Forest Regression</h1>
             <p>
                 Aplikasi web berbasis penelitian untuk memprediksi harga bawang putih bulanan menggunakan
                 fitur lag-1 harga, curah hujan, jumlah hari hujan, inflasi, dan nomor bulan,
-                lengkap dengan evaluasi terhadap Baseline Naive, visualisasi pohon keputusan, serta
-                proyeksi harga tahun 2024.
+                lengkap dengan pengelolaan data (CRUD), evaluasi Baseline Naive, visualisasi pohon keputusan,
+                serta proyeksi harga tahun 2024.
             </p>
         </div>
         """,
@@ -233,17 +272,16 @@ def _render_upload_dataset(raw_sorted: pd.DataFrame) -> None:
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
     with col_reset:
-        if not st.session_state["is_default_dataset"]:
-            if st.button("Kembalikan ke Dataset Default", use_container_width=True):
-                st.session_state["raw_df"] = load_default_dataset()
-                st.session_state["dataset_source"] = (
-                    "Dataset Penelitian Default (data/dataset_bawang_putih.xlsx)"
-                )
-                st.session_state["is_default_dataset"] = True
-                st.session_state["column_mapping"] = {
-                    col: col for col in st.session_state["raw_df"].columns
-                }
-                st.rerun()
+        if st.button("Reset ke Dataset Penelitian Awal", use_container_width=True):
+            st.session_state["raw_df"] = reset_to_original_research_dataset()
+            st.session_state["dataset_source"] = (
+                "Dataset Penelitian Default (data/dataset_bawang_putih.xlsx)"
+            )
+            st.session_state["is_default_dataset"] = True
+            st.session_state["column_mapping"] = {
+                col: col for col in st.session_state["raw_df"].columns
+            }
+            st.rerun()
 
     uploaded_file = st.file_uploader(
         "Pilih file Excel atau CSV",
@@ -319,6 +357,298 @@ def _render_upload_dataset(raw_sorted: pd.DataFrame) -> None:
         use_container_width=True,
         height=430,
     )
+
+
+def _sync_edit_form_state(raw_sorted: pd.DataFrame) -> None:
+    """Menyelaraskan nilai awal form Edit Data saat pilihan periode berubah."""
+    selected_dt = st.session_state.get("crud_edit_select")
+    if selected_dt is None or not (raw_sorted["Tanggal"] == selected_dt).any():
+        selected_dt = raw_sorted["Tanggal"].iloc[-1]
+        st.session_state["crud_edit_select"] = selected_dt
+    row_data = raw_sorted.loc[raw_sorted["Tanggal"] == selected_dt].iloc[0]
+    st.session_state["crud_edit_date"] = pd.Timestamp(row_data["Tanggal"]).date()
+    st.session_state["crud_edit_price"] = float(row_data["Harga Bawang Putih"])
+    st.session_state["crud_edit_rain"] = float(row_data["Curah Hujan"])
+    st.session_state["crud_edit_rainy_days"] = int(row_data["Jumlah Hari Hujan"])
+    st.session_state["crud_edit_inflation"] = float(row_data["Inflasi"])
+
+
+def _persist_crud_change(updated_df: pd.DataFrame, success_msg: str) -> None:
+    """Menyimpan perubahan CRUD ke session_state dan file Excel lokal."""
+    saved_to_disk = save_dataset_to_excel(updated_df)
+    st.session_state["raw_df"] = updated_df
+    st.session_state["is_default_dataset"] = False
+    st.session_state["dataset_source"] = (
+        "Dataset Excel Terkelola (data/dataset_bawang_putih.xlsx)"
+        if saved_to_disk
+        else "Dataset Sesi Aktif (Perubahan CRUD)"
+    )
+    st.session_state["column_mapping"] = {col: col for col in updated_df.columns}
+    disk_note = " Perubahan tersimpan ke `data/dataset_bawang_putih.xlsx`." if saved_to_disk else ""
+    st.session_state["crud_feedback"] = f"{success_msg}{disk_note}"
+    st.rerun()
+
+
+def _render_crud_data(raw_sorted: pd.DataFrame) -> None:
+    """Halaman 3: Pengelolaan data (Create, Read, Update, Delete) berbasis Excel."""
+    st.header("Kelola Data Dataset (CRUD)")
+    st.write(
+        "Tambah, cari/filter, ubah, atau hapus data bulanan secara langsung. "
+        "Setiap perubahan akan otomatis memperbarui hasil preprocessing, pemodelan Random Forest, evaluasi, dan proyeksi."
+    )
+
+    if st.session_state.get("crud_feedback"):
+        st.success(st.session_state.pop("crud_feedback"))
+
+    col_dl, col_rst = st.columns([2, 1])
+    with col_dl:
+        st.download_button(
+            label="Unduh Dataset Terkini (.xlsx)",
+            data=create_template_excel_bytes(raw_sorted),
+            file_name="dataset_bawang_putih_terkini.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    with col_rst:
+        if st.button("Reset ke Dataset Penelitian Awal", key="crud_reset_btn", use_container_width=True):
+            restored = reset_to_original_research_dataset()
+            st.session_state["raw_df"] = restored
+            st.session_state["is_default_dataset"] = True
+            st.session_state["dataset_source"] = (
+                "Dataset Penelitian Default (data/dataset_bawang_putih.xlsx)"
+            )
+            st.session_state["column_mapping"] = {col: col for col in restored.columns}
+            st.session_state["crud_feedback"] = (
+                f"Dataset berhasil dikembalikan ke data penelitian awal ({len(restored)} baris)."
+            )
+            st.rerun()
+
+    tab_read, tab_create, tab_update, tab_delete = st.tabs(
+        [
+            "📋 Lihat & Cari Data (Read)",
+            "➕ Tambah Data (Create)",
+            "✏️ Edit Data (Update)",
+            "🗑️ Hapus Data (Delete)",
+        ]
+    )
+
+    with tab_read:
+        c_f1, c_f2 = st.columns([1, 2])
+        years = sorted(raw_sorted["Tanggal"].dt.year.unique().tolist())
+        with c_f1:
+            selected_year = st.selectbox(
+                "Filter Tahun",
+                ["Semua Tahun"] + [str(y) for y in years],
+                key="crud_read_year",
+            )
+        with c_f2:
+            keyword = st.text_input(
+                "Cari Periode (mis. Januari, 2023)",
+                placeholder="Ketik nama bulan atau tahun...",
+                key="crud_read_keyword",
+            )
+
+        filtered = raw_sorted.copy()
+        filtered["Periode"] = filtered["Tanggal"].apply(format_bulan_tahun)
+        if selected_year != "Semua Tahun":
+            filtered = filtered[filtered["Tanggal"].dt.year == int(selected_year)]
+        if keyword.strip():
+            filtered = filtered[filtered["Periode"].str.contains(keyword.strip(), case=False, na=False)]
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Baris Ditampilkan", f"{len(filtered)} data")
+        if not filtered.empty:
+            k2.metric("Rata-rata Harga", _fmt_rp(filtered["Harga Bawang Putih"].mean()))
+            k3.metric("Harga Terendah", _fmt_rp(filtered["Harga Bawang Putih"].min()))
+            k4.metric("Harga Tertinggi", _fmt_rp(filtered["Harga Bawang Putih"].max()))
+
+        disp = filtered[["Tanggal", "Periode", "Harga Bawang Putih", "Curah Hujan", "Jumlah Hari Hujan", "Inflasi"]].copy()
+        disp["Tanggal"] = disp["Tanggal"].dt.strftime("%Y-%m-%d")
+        st.dataframe(
+            disp.style.format(
+                {
+                    "Harga Bawang Putih": _fmt_rp,
+                    "Curah Hujan": "{:,.1f}",
+                    "Jumlah Hari Hujan": "{:,.0f}",
+                    "Inflasi": "{:.2f}%",
+                }
+            ),
+            use_container_width=True,
+            height=410,
+            hide_index=True,
+        )
+
+    with tab_create:
+        st.subheader("Tambah Baris Data Baru")
+        next_month_default = (raw_sorted["Tanggal"].max() + pd.DateOffset(months=1)).date()
+        st.session_state.setdefault("crud_create_date", next_month_default)
+        st.session_state.setdefault("crud_create_price", 34500.0)
+        st.session_state.setdefault("crud_create_rain", 200.0)
+        st.session_state.setdefault("crud_create_rainy_days", 15)
+        st.session_state.setdefault("crud_create_inflation", 1.50)
+        with st.form("crud_create_form", clear_on_submit=False):
+            c1, c2 = st.columns(2)
+            with c1:
+                new_date = st.date_input(
+                    "Tanggal / Bulan Data",
+                    key="crud_create_date",
+                )
+                new_price = st.number_input(
+                    "Harga Bawang Putih (Rp)",
+                    min_value=100.0,
+                    step=500.0,
+                    key="crud_create_price",
+                )
+                new_rain = st.number_input(
+                    "Curah Hujan (mm)",
+                    min_value=0.0,
+                    step=10.0,
+                    key="crud_create_rain",
+                )
+            with c2:
+                new_rainy_days = st.number_input(
+                    "Jumlah Hari Hujan",
+                    min_value=0,
+                    max_value=31,
+                    step=1,
+                    key="crud_create_rainy_days",
+                )
+                new_inflation = st.number_input(
+                    "Inflasi (%)",
+                    min_value=-50.0,
+                    max_value=100.0,
+                    step=0.05,
+                    key="crud_create_inflation",
+                )
+
+            submitted_create = st.form_submit_button("Simpan Data Baru", type="primary")
+            if submitted_create:
+                try:
+                    updated_df = create_data_row(
+                        raw_sorted,
+                        tanggal=new_date,
+                        harga=new_price,
+                        curah_hujan=new_rain,
+                        hari_hujan=int(new_rainy_days),
+                        inflasi=new_inflation,
+                    )
+                    _persist_crud_change(
+                        updated_df,
+                        f"Data periode {format_bulan_tahun(pd.Timestamp(new_date))} berhasil ditambahkan.",
+                    )
+                except ValueError as err:
+                    st.error(f"Gagal menambahkan data: {err}")
+
+    with tab_update:
+        st.subheader("Ubah Data yang Sudah Ada")
+        period_options = raw_sorted["Tanggal"].tolist()
+        if "pending_crud_edit_select" in st.session_state:
+            pending_dt = st.session_state.pop("pending_crud_edit_select")
+            if pending_dt in period_options:
+                st.session_state["crud_edit_select"] = pending_dt
+        if (
+            "crud_edit_select" not in st.session_state
+            or st.session_state["crud_edit_select"] not in period_options
+        ):
+            st.session_state["crud_edit_select"] = period_options[-1]
+            _sync_edit_form_state(raw_sorted)
+        elif "crud_edit_date" not in st.session_state:
+            _sync_edit_form_state(raw_sorted)
+
+        selected_edit_date = st.selectbox(
+            "Pilih Periode Data yang Akan Diedit",
+            options=period_options,
+            format_func=lambda dt: f"{dt.strftime('%Y-%m-%d')} — {format_bulan_tahun(dt)}",
+            key="crud_edit_select",
+            on_change=_sync_edit_form_state,
+            args=(raw_sorted,),
+        )
+
+        with st.form("crud_update_form"):
+            c1, c2 = st.columns(2)
+            with c1:
+                edit_date = st.date_input(
+                    "Tanggal / Bulan Data",
+                    key="crud_edit_date",
+                )
+                edit_price = st.number_input(
+                    "Harga Bawang Putih (Rp)",
+                    min_value=100.0,
+                    step=500.0,
+                    key="crud_edit_price",
+                )
+                edit_rain = st.number_input(
+                    "Curah Hujan (mm)",
+                    min_value=0.0,
+                    step=10.0,
+                    key="crud_edit_rain",
+                )
+            with c2:
+                edit_rainy_days = st.number_input(
+                    "Jumlah Hari Hujan",
+                    min_value=0,
+                    max_value=31,
+                    step=1,
+                    key="crud_edit_rainy_days",
+                )
+                edit_inflation = st.number_input(
+                    "Inflasi (%)",
+                    min_value=-50.0,
+                    max_value=100.0,
+                    step=0.05,
+                    key="crud_edit_inflation",
+                )
+
+            submitted_update = st.form_submit_button("Simpan Perubahan", type="primary")
+            if submitted_update:
+                try:
+                    updated_df = update_data_row(
+                        raw_sorted,
+                        target_date=pd.Timestamp(selected_edit_date),
+                        tanggal_baru=edit_date,
+                        harga=edit_price,
+                        curah_hujan=edit_rain,
+                        hari_hujan=int(edit_rainy_days),
+                        inflasi=edit_inflation,
+                    )
+                    st.session_state["pending_crud_edit_select"] = pd.Timestamp(edit_date)
+                    _persist_crud_change(
+                        updated_df,
+                        f"Data periode {format_bulan_tahun(pd.Timestamp(edit_date))} berhasil diperbarui.",
+                    )
+                except ValueError as err:
+                    st.error(f"Gagal memperbarui data: {err}")
+
+    with tab_delete:
+        st.subheader("Hapus Baris Data")
+        st.caption(
+            "Minimal harus tersisa **12 baris data** agar proses lag, pembagian data, dan pemodelan tetap berjalan."
+        )
+        del_options = raw_sorted["Tanggal"].tolist()
+        if "crud_delete_select" in st.session_state:
+            st.session_state["crud_delete_select"] = [
+                d for d in st.session_state["crud_delete_select"] if d in del_options
+            ]
+        selected_del_dates = st.multiselect(
+            "Pilih satu atau beberapa periode untuk dihapus",
+            options=del_options,
+            format_func=lambda dt: f"{dt.strftime('%Y-%m-%d')} — {format_bulan_tahun(dt)}",
+            key="crud_delete_select",
+        )
+
+        if selected_del_dates:
+            preview_del = raw_sorted[raw_sorted["Tanggal"].isin(selected_del_dates)].copy()
+            preview_del["Tanggal"] = preview_del["Tanggal"].dt.strftime("%Y-%m-%d")
+            st.dataframe(preview_del, use_container_width=True, hide_index=True)
+
+        if st.button("Hapus Data Terpilih", type="primary", key="crud_delete_btn"):
+            try:
+                updated_df = delete_data_rows(raw_sorted, selected_del_dates)
+                _persist_crud_change(
+                    updated_df,
+                    f"{len(selected_del_dates)} baris data berhasil dihapus.",
+                )
+            except ValueError as err:
+                st.error(f"Gagal menghapus data: {err}")
 
 
 def _render_preprocessing(
@@ -803,6 +1133,8 @@ def main() -> None:
         _render_dashboard(raw_sorted, df_prep, split_res, artifacts)
     elif selected_menu == "Upload Dataset":
         _render_upload_dataset(raw_sorted)
+    elif selected_menu == "Kelola Data (CRUD)":
+        _render_crud_data(raw_sorted)
     elif selected_menu == "Preprocessing":
         _render_preprocessing(raw_sorted, df_prep, df_dropped)
     elif selected_menu == "Pembagian Data":
